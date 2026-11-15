@@ -1,0 +1,10 @@
+﻿data/
+checkpoints/
+*.pth
+*.pt
+*.npy
+outputs/
+__pycache__/
+*.pyc
+.venv/
+venv/
