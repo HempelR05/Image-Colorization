@@ -1,28 +1,3 @@
-"""
-train.py
---------
-Training script for the image colorization models (CAP 5415 course project).
-
-One script trains every model in the project; command-line arguments choose
-which experiment to run, so the code never has to be edited between runs:
-
-    # quick bug checks
-    python train.py --name overfit_test --overfit
-    python train.py --name debug_l2 --debug
-
-    # the real experiments
-    python train.py --name cnn_l2      --loss l2  --bottleneck cnn
-    python train.py --name cnn_cls     --loss cls --bottleneck cnn
-    python train.py --name hybrid_cls  --loss cls --bottleneck transformer
-
-    # continue a run that stopped early
-    python train.py --name cnn_l2 --resume
-
-Results go to:
-    checkpoints/<name>/   last.pth (latest, for resuming), best.pth (lowest validation loss)
-    outputs/<name>/       loss_history.csv, samples/epoch_XXX.png
-"""
-
 import argparse
 import csv
 import os
@@ -93,8 +68,7 @@ def parse_args():
 def set_seed(seed):
     """
     Fix every random number generator, so running the same command twice
-    gives nearly the same result. Differences between models should come
-    from the models, not from luck.
+    gives nearly the same result
     """
     random.seed(seed)                 # Python's random (used for crops/flips in the dataset)
     np.random.seed(seed)              # NumPy
@@ -105,11 +79,6 @@ def set_seed(seed):
 def setup(args):
     """
     Prepare the GPU, random seeds, and output folders for the experiment.
-
-    Returns:
-        device   (torch.device): "cuda" if a GPU is available, else "cpu"
-        ckpt_dir (str): where model weights are saved
-        out_dir  (str): where the loss log and sample images are saved
     """
     set_seed(args.seed)
 
@@ -130,14 +99,6 @@ def setup(args):
 
 
 def autocast(device):
-    """
-    Mixed-precision context: runs most of the model in bfloat16 on the GPU
-    (about 2x faster, half the memory) while keeping full precision where it matters.
-
-    bfloat16 has the same number range as normal float32, so unlike float16 it
-    doesn't need a GradScaler to stop small gradients from rounding to zero.
-    Turned off automatically on the CPU.
-    """
     return torch.autocast(device_type=device.type, dtype=torch.bfloat16,
                           enabled=(device.type == "cuda"))
 
@@ -186,9 +147,13 @@ def build_dataloaders(args, device):
 def build_model(args, device):
     """Create the U-Net with the right number of output channels and bottleneck type."""
 
-    out_channels = 2 if args.loss == "l2" else 313
+    if args.loss == "l2":
+        out_channels = 2                        # predicted a and b values
+    else:
+        from utils.color_bins import NUM_BINS
+        out_channels = NUM_BINS                 # one score per color bin
     if args.bottleneck == "cnn":
-        bottleneck = None                       # None -> UNet uses its default CNN bottleneck
+        bottleneck = None  
     elif args.bottleneck == "transformer":
         from models.transformer import TransformerBottleneck
         bottleneck = TransformerBottleneck(in_channels=512, out_channels=1024)
@@ -198,7 +163,7 @@ def build_model(args, device):
     model = UNet(in_channels=1, out_channels=out_channels, bottleneck=bottleneck)
     model.to(device)
 
-    # Print the parameter count (needed in the report to compare model sizes)
+    # Print the parameter count 
     n_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
     print(f"Model: {args.bottleneck} bottleneck, {out_channels} outputs, {n_params:,} parameters")
 
@@ -212,7 +177,7 @@ def build_loss(args):
         return torch.nn.MSELoss()   # average squared difference between predicted and true ab
     elif args.loss == "cls":
         from utils.color_bins import ClassificationLoss
-        return ClassificationLoss()
+        return ClassificationLoss(train_dir=args.train_dir)
     else:
         raise ValueError(f"Unknown loss type: {args.loss}")
 
@@ -238,7 +203,7 @@ def train_one_epoch(args, model, loss_fn, optimizer, train_loader, device):
     """
     Run one epoch of training and return the average loss per image.
     """
-    model.train()  # training mode: BatchNorm uses the current batch's statistics
+    model.train()  # training mode
     total_loss = 0.0
 
     for batch_idx, (L, ab) in enumerate(train_loader):
@@ -251,7 +216,7 @@ def train_one_epoch(args, model, loss_fn, optimizer, train_loader, device):
             preds = model(L)                    # forward pass
         loss = loss_fn(preds.float(), ab)       # compute the loss in full precision
 
-        loss.backward()   # backpropagation: how should each weight change?
+        loss.backward()   # backpropagation
         optimizer.step()  # update the weights
 
         total_loss += loss.item()
@@ -265,14 +230,11 @@ def train_one_epoch(args, model, loss_fn, optimizer, train_loader, device):
 def validate(args, model, loss_fn, val_loader, device):
     """
     Run the model on the validation set and return the average loss.
-
-    Returns:
-        float: average loss per image on the validation set
     """
-    model.eval()  # evaluation mode: BatchNorm uses the statistics learned during training
+    model.eval() 
     total_loss = 0.0
 
-    with torch.no_grad():  # no gradients needed: faster and uses less memory
+    with torch.no_grad():  # no gradients needed
         for L, ab in val_loader:
             L, ab = L.to(device, non_blocking=True), ab.to(device, non_blocking=True)
             with autocast(device):
@@ -288,8 +250,7 @@ def save_checkpoint(path, model, optimizer, epoch, best_val, args):
     """
     Save everything needed to evaluate the model or resume training.
 
-    Stores the model weights, the optimizer state (Adam keeps running averages
-    that matter when resuming), the epoch, the best validation loss so far,
+    Stores the model weights, the optimizer state, the epoch, the best validation loss so far,
     and the settings used, so you can always tell how a checkpoint was trained.
     """
     torch.save({
@@ -304,9 +265,6 @@ def save_checkpoint(path, model, optimizer, epoch, best_val, args):
 def load_checkpoint(path, model, optimizer, device):
     """
     Restore a checkpoint saved by save_checkpoint.
-
-    Returns:
-        (int, float): the epoch it was saved at, and the best validation loss so far
     """
     ckpt = torch.load(path, map_location=device)
     model.load_state_dict(ckpt["model_state_dict"])
@@ -333,8 +291,7 @@ def save_samples(args, model, sample_batch, device, path):
 
     One row per image:   grayscale input | model prediction | ground truth
 
-    The same images are used every epoch, so you can flip through
-    outputs/<name>/samples/ and watch the colors improve.
+    The same images are used every epoch
     """
     L, ab = sample_batch
     model.eval()
@@ -365,16 +322,16 @@ def main():
     best_path = os.path.join(ckpt_dir, "best.pth")
     csv_path = os.path.join(out_dir, "loss_history.csv")
 
-    # Resume from the latest checkpoint if asked to; otherwise start fresh.
+    # Resume from the latest checkpoint if needed otherwise start fresh.
     start_epoch, best_val = 1, float("inf")
     if args.resume and os.path.exists(last_path):
         last_epoch, best_val = load_checkpoint(last_path, model, optimizer, device)
         start_epoch = last_epoch + 1
         print(f"Resumed from epoch {last_epoch} (best val loss so far {best_val:.4f})")
     elif os.path.exists(csv_path):
-        os.remove(csv_path)   # fresh run with a reused name: start a new loss history
+        os.remove(csv_path)   # fresh run with a reused name
 
-    # A fixed set of up to 4 validation images for the sample grids (same every epoch).
+    # A fixed set of up to 4 validation images for the sample grids that is the same for every epoch
     sample_batch = next(iter(DataLoader(val_loader.dataset, batch_size=4, shuffle=False)))
 
     for epoch in range(start_epoch, args.epochs + 1):
@@ -385,12 +342,12 @@ def main():
 
         log_losses(csv_path, epoch, train_loss, val_loss)
 
-        # In overfit mode (200 short epochs), only save pictures every 20 epochs.
+        # In overfit mode only save pictures every 20 epochs.
         if not args.overfit or epoch % 20 == 0 or epoch == args.epochs:
             save_samples(args, model, sample_batch, device,
                          os.path.join(out_dir, "samples", f"epoch_{epoch:03d}.png"))
 
-        # Keep the best model separately: this is the one evaluate.py will use.
+        # Keep the best model separatel since this is the one evaluate.py will use
         if val_loss < best_val:
             best_val = val_loss
             save_checkpoint(best_path, model, optimizer, epoch, best_val, args)
@@ -401,8 +358,5 @@ def main():
 
     print(f"\nDone. Best val loss: {best_val:.4f}. Results in {out_dir}/ and {ckpt_dir}/")
 
-
-# On Windows, DataLoader workers start fresh Python processes that re-import
-# this file. This guard stops them from re-running the training themselves.
 if __name__ == "__main__":
     main()

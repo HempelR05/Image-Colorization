@@ -8,3 +8,9 @@ __pycache__/
 *.pyc
 .venv/
 venv/
+
+# exception: the 313 color bin centers are part of the code
+!utils/pts_in_hull.npy
+
+# reference model repo (not our code)
+external/
