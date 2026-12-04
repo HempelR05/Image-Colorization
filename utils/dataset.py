@@ -1,24 +1,3 @@
-"""
-dataset.py
-----------
-Data pipeline for the image colorization project (CAP 5415 course project).
-
-Turns ordinary color photos into training pairs for the colorization model:
-
-    input  L  : the lightness channel        -> tensor (1, size, size), range ~[-1, 1]
-    target ab : the two color channels      -> tensor (2, size, size), range ~[-1, 1]
-
-No labels are needed: every color photo is its own answer key
-(self-supervised learning). We strip the color out to make the input,
-and keep the original color as the target.
-
-Also provides `lab_to_rgb`, which turns (L, ab) back into a normal RGB image.
-It is used to check this pipeline, to save sample outputs during training,
-and to compute metrics during evaluation.
-
-Run this file directly (`python utils/dataset.py`) for a sanity check.
-"""
-
 import os
 import glob
 import random
@@ -30,16 +9,6 @@ from skimage.color import rgb2lab, lab2rgb
 from torch.utils.data import Dataset
 
 
-# ---------------------------------------------------------------------------
-# Normalization constants
-# ---------------------------------------------------------------------------
-# Lab value ranges (for normal RGB photos):
-#   L  :    0 .. 100    (black .. white)
-#   a  : ~-86 .. 98     (green .. red)
-#   b  : ~-108 .. 95    (blue .. yellow)
-# Neural networks train best when inputs and targets are roughly in [-1, 1],
-# so we rescale with these constants. The SAME constants must be used to undo
-# the scaling in lab_to_rgb(), otherwise colors come back wrong.
 L_CENTER = 50.0    # L: subtract 50, divide by 50  -> [0, 100] becomes [-1, 1]
 L_SCALE = 50.0
 AB_SCALE = 110.0   # ab: divide by 110             -> roughly [-1, 1]

@@ -1,28 +1,3 @@
-"""
-color_bins.py
--------------
-Classification approach to colorization (CAP 5415 course project).
-
-Instead of predicting one exact a/b color per pixel (L2 regression, which
-averages uncertain colors into dull brown), the model predicts a probability
-for each of 313 "color bins" covering the a/b color plane. This follows:
-
-    Zhang, Isola, Efros. "Colorful Image Colorization." ECCV 2016.
-
-The 313 bin centers (utils/pts_in_hull.npy) come from the authors' official
-repository: https://github.com/richzhang/colorization (resources/pts_in_hull.npy).
-Everything else in this file is our own implementation.
-
-Contents:
-    1. Bins        - the 313 bin centers and a fast lookup grid
-    2. encode_ab   - true a/b color  -> bin number (the classification label)
-    3. compute_prior / rebalancing weights - give rare, vivid colors more weight
-    4. ClassificationLoss - weighted cross-entropy used by train.py
-    5. decode_ab   - 313 predicted scores -> one a/b color (annealed mean)
-
-Run `python utils/color_bins.py` for a self-test.
-"""
-
 import os
 
 import numpy as np
